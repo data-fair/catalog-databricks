@@ -2,22 +2,37 @@
 
 Databricks plugin for the Data Fair catalogs service.
 
-Le catalogue parcourt les catalogues Unity Catalog, leurs schémas puis leurs tables et vues, et importe chaque table en CSV.
-Si le champ `catalog` est renseigné dans la configuration, le catalogue démarre directement au niveau des schémas de ce catalogue.
+The catalog browses Unity Catalog catalogs, then schemas, then tables and views, and imports each table or view as a CSV file.
+If the `catalog` field of the configuration is set, the catalog starts directly at the schemas of this catalog. This is a browsing shortcut, not an access restriction: access is governed by the privileges of the configured identity.
 
-La recherche filtre les résultats de la liste courante par nom. Les identifiants sont systématiquement entre backticks, donc les catalogues, schémas et tables contenant des caractères spéciaux sont supportés. Les colonnes du manifeste Databricks sont mappées vers le schéma data-fair (nombres, booléens, dates, horodatages) au moment de l'import, et les valeurs NULL sont préservées.
+## Requirements
 
-## Prérequis
+- A Databricks workspace with Unity Catalog.
+- The HTTPS URL of the workspace. Only the public, government and sovereign cloud domains are accepted (`*.cloud.databricks.com`, `*.cloud.databricks.us`, `*.gcp.databricks.com`, `*.azuredatabricks.net`, `*.databricks.azure.us`, `*.databricks.azure.cn`).
+- A SQL warehouse dedicated to the export, and its ID. The identity needs `CAN USE` on this warehouse.
+- `USE CATALOG`, `USE SCHEMA` and `SELECT` on the imported tables.
+- If the workspace restricts IP addresses, the egress of the catalogs service must be allowed. The storage holding the query results must also be reachable from the catalogs service.
 
-- Un workspace Databricks avec Unity Catalog.
-- Un jeton d'accès (idéalement appartenant à un service principal) avec les droits de lecture sur les tables, et `CAN USE` sur le SQL warehouse.
-- Un SQL warehouse dédié à l'export, dont il faut renseigner l'identifiant.
-- Si le workspace filtre les adresses IP, autoriser l'egress du service catalogs.
+## Authentication
 
-## Limites connues
+- **OAuth** (recommended by Databricks): the client ID and an OAuth secret of a service principal. Access tokens are requested and renewed automatically.
+- **Personal access token**: preferably one belonging to a service principal. Workspace admins can disable these tokens.
 
-- L'API Statement Execution plafonne un export à 100 GiB. Au-delà, l'import échoue explicitement plutôt que de tronquer silencieusement. Les tables plus grosses doivent être exportées par un autre moyen (par exemple `COPY INTO` vers un volume Unity Catalog).
-- Le SQL warehouse peut mettre plusieurs minutes à démarrer ; le worker attend le résultat.
-- Les types complexes (STRUCT, ARRAY, MAP, VARIANT) et binaires sont importés sous forme de chaînes.
-- Seul l'import est supporté, pas la publication d'un jeu de données Data Fair vers Databricks.
-- Seul Unity Catalog est supporté (pas le metastore Hive historique).
+The token and the client secret are stored as catalog secrets and masked in the configuration.
+
+The connection test checks the credentials, the warehouse and the catalog (when set), without running a query, so saving a catalog does not start a warehouse.
+
+## Notes
+
+- The search filters the results of the current list by name.
+- Catalog, schema and table names are always quoted, so names with special characters are supported.
+- Exports run `SELECT *` on the warehouse through the Statement Execution API, with a 1 hour timeout after which the statement is canceled. A warehouse can take minutes to start. Results are downloaded chunk by chunk and streamed to the CSV file, so a table is never loaded in memory.
+- The number of exported rows is checked against the one announced by Databricks, and temporary failures are retried (expired links are renewed).
+- Values are written so that data-fair detects their types: `TIMESTAMP` as instants (in UTC when Databricks gives no time zone, which assumes the default session time zone of the warehouse), `TIMESTAMP_NTZ` without time zone nor fractional seconds (interpreted in the data-fair default time zone), `NULL` as empty values. Other types, such as `BINARY`, `INTERVAL`, `ARRAY`, `MAP`, `STRUCT` and `VARIANT`, are imported as strings.
+
+## Known limits
+
+- The Statement Execution API limits an export to 100 GiB. Beyond that, the import fails explicitly instead of being truncated: bigger tables have to be exported differently (for example with `COPY INTO` to a Unity Catalog volume).
+- Metric views are not listed, as they do not support `SELECT *`.
+- Only import is supported, not the publication of a Data Fair dataset to Databricks.
+- Only Unity Catalog is supported, not the legacy Hive metastore.

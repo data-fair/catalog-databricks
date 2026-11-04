@@ -1,10 +1,38 @@
 {
   "$id": "https://github.com/data-fair/catalog-databricks/catalog-config",
-  "x-exports": ["types", "validate", "schema"],
+  "x-exports": [
+    "types",
+    "validate",
+    "schema"
+  ],
   "title": "DatabricksConfig",
   "type": "object",
   "additionalProperties": false,
-  "required": ["host", "token", "warehouseId"],
+  "required": [
+    "host",
+    "warehouseId"
+  ],
+  "if": {
+    "required": [
+      "authMethod"
+    ],
+    "properties": {
+      "authMethod": {
+        "const": "oauth"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "clientId",
+      "clientSecret"
+    ]
+  },
+  "else": {
+    "required": [
+      "token"
+    ]
+  },
   "properties": {
     "host": {
       "type": "string",
@@ -16,8 +44,46 @@
       "x-i18n-description": {
         "fr": "L'URL du workspace Databricks (par exemple https://dbc-a1b2345c-d6e7.cloud.databricks.com)"
       },
-      "pattern": "^https?://",
-      "examples": ["https://dbc-a1b2345c-d6e7.cloud.databricks.com"]
+      "pattern": "^https://[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*\\.(cloud\\.databricks\\.(com|us)|gcp\\.databricks\\.com|azuredatabricks\\.net|databricks\\.azure\\.(us|cn))([/?#].*)?$",
+      "examples": [
+        "https://dbc-a1b2345c-d6e7.cloud.databricks.com"
+      ],
+      "errorMessage": {
+        "pattern": "Invalid workspace URL: use the https URL of a Databricks workspace (e.g. https://dbc-a1b2345c-d6e7.cloud.databricks.com)."
+      },
+      "x-i18n-errorMessage": {
+        "fr": {
+          "pattern": "URL de workspace invalide : saisissez l'URL https d'un workspace Databricks (ex : https://dbc-a1b2345c-d6e7.cloud.databricks.com)."
+        }
+      }
+    },
+    "authMethod": {
+      "type": "string",
+      "title": "Authentication method",
+      "x-i18n-title": {
+        "fr": "Méthode d'authentification"
+      },
+      "description": "Databricks recommends OAuth for service principals, and workspace admins can disable personal access tokens",
+      "x-i18n-description": {
+        "fr": "Databricks recommande OAuth pour les service principals, et les administrateurs d'un workspace peuvent désactiver les jetons d'accès personnels"
+      },
+      "default": "token",
+      "oneOf": [
+        {
+          "const": "token",
+          "title": "Personal access token",
+          "x-i18n-title": {
+            "fr": "Jeton d'accès personnel"
+          }
+        },
+        {
+          "const": "oauth",
+          "title": "OAuth (service principal)",
+          "x-i18n-title": {
+            "fr": "OAuth (service principal)"
+          }
+        }
+      ]
     },
     "token": {
       "type": "string",
@@ -30,6 +96,42 @@
         "fr": "Un jeton d'accès personnel au workspace. Un jeton appartenant à un service principal est recommandé"
       },
       "layout": {
+        "props": {
+          "type": "password",
+          "autocomplete": "suppress"
+        },
+        "if": "parent.data.authMethod !== 'oauth'"
+      }
+    },
+    "clientId": {
+      "type": "string",
+      "title": "Client ID",
+      "x-i18n-title": {
+        "fr": "Identifiant client"
+      },
+      "description": "The client ID of the service principal (its application ID)",
+      "x-i18n-description": {
+        "fr": "L'identifiant client du service principal (son application ID)"
+      },
+      "layout": {
+        "if": "parent.data.authMethod === 'oauth'",
+        "props": {
+          "autocomplete": "suppress"
+        }
+      }
+    },
+    "clientSecret": {
+      "type": "string",
+      "title": "Client secret",
+      "x-i18n-title": {
+        "fr": "Secret client"
+      },
+      "description": "An OAuth secret of the service principal",
+      "x-i18n-description": {
+        "fr": "Un secret OAuth du service principal"
+      },
+      "layout": {
+        "if": "parent.data.authMethod === 'oauth'",
         "props": {
           "type": "password",
           "autocomplete": "suppress"
@@ -46,7 +148,9 @@
       "x-i18n-description": {
         "fr": "L'identifiant du SQL warehouse utilisé pour exporter les tables. C'est la chaîne qui suit /sql/1.0/warehouses/ dans le chemin HTTP du warehouse"
       },
-      "examples": ["abcdef0123456789"]
+      "examples": [
+        "abcdef0123456789"
+      ]
     },
     "catalog": {
       "type": "string",

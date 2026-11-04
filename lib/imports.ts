@@ -1,8 +1,8 @@
 import type { DatabricksConfig } from '#types'
 import type { ListContext, Folder, CatalogPlugin } from '@data-fair/types-catalogs'
 import type capabilities from './capabilities.ts'
-import { databricksJson } from './connection.ts'
-import { folderSegments } from './ids.ts'
+import { type DatabricksClient, databricksClient } from './connection.ts'
+import { buildId, folderSegments } from './ids.ts'
 
 type ResourceList = Awaited<ReturnType<CatalogPlugin['list']>>['results']
 type ResourceItem = Extract<ResourceList[number], { type: 'resource' }>
@@ -28,15 +28,21 @@ type TableInfo = {
   browse_only?: boolean
 }
 
-const SYSTEM_CATALOGS = new Set(['SYSTEM'])
+// the legacy metastore is not governed by Unity Catalog, whose API cannot browse it
+const SYSTEM_CATALOGS = new Set(['SYSTEM', 'HIVE_METASTORE'])
+const SYSTEM_CATALOG_TYPES = new Set(['SYSTEM_CATALOG', 'INTERNAL_CATALOG'])
 const SYSTEM_SCHEMAS = new Set(['INFORMATION_SCHEMA'])
+// SELECT * is not supported on a metric view: its measures need MEASURE()
+const NOT_EXPORTABLE_TABLE_TYPES = new Set(['METRIC_VIEW'])
+
+const MAX_PAGES = 1000
 
 const folder = (id: string, title: string): Folder => ({ id, title, type: 'folder' })
 
 const resource = (catalog: string, schema: string, table: TableInfo): ResourceItem => {
   const updatedAt = table.updated_at ? new Date(table.updated_at) : undefined
   return {
-    id: `${catalog}/${schema}/${table.name}`,
+    id: buildId(catalog, schema, table.name),
     title: table.name,
     type: 'resource',
     description: table.comment ?? '',
@@ -51,22 +57,24 @@ const resource = (catalog: string, schema: string, table: TableInfo): ResourceIt
  * so the only reliable end condition is the absence of the token.
  */
 const listAll = async <T> (
-  catalogConfig: DatabricksConfig,
-  secrets: Record<string, string>,
+  client: DatabricksClient,
   path: string,
   key: string,
   query: Record<string, string> = {}
 ): Promise<T[]> => {
   const results: T[] = []
   let pageToken: string | undefined
-  do {
-    const params = new URLSearchParams({ ...query, max_results: '0' })
-    if (pageToken) params.set('page_token', pageToken)
-    const data = await databricksJson<Record<string, any>>(catalogConfig, secrets, `${path}?${params}`)
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const data = await client.get<Record<string, any>>(path, {
+      ...query,
+      max_results: '0',
+      ...(pageToken ? { page_token: pageToken } : {})
+    })
     results.push(...(data[key] ?? []))
     pageToken = data.next_page_token || undefined
-  } while (pageToken)
-  return results
+    if (!pageToken) return results
+  }
+  throw new Error(`Too many pages listed on ${path}`)
 }
 
 /**
@@ -77,34 +85,36 @@ const listAll = async <T> (
  * - a schema selected: lists its tables and views as importable CSV resources
  */
 export const list = async ({ catalogConfig, secrets, params }: ListContext<DatabricksConfig, typeof capabilities>): ReturnType<CatalogPlugin['list']> => {
+  const client = databricksClient(catalogConfig, secrets)
   const segments = folderSegments(params.currentFolderId)
   let folders: Folder[] = []
   let resources: ResourceItem[] = []
 
   if (segments.length === 0 && !catalogConfig.catalog) {
-    const catalogs = await listAll<CatalogInfo>(catalogConfig, secrets, '/api/2.1/unity-catalog/catalogs', 'catalogs')
+    const catalogs = await listAll<CatalogInfo>(client, '/api/2.1/unity-catalog/catalogs', 'catalogs')
     folders = catalogs
       .filter(catalog => !SYSTEM_CATALOGS.has(catalog.name.toUpperCase()))
-      .filter(catalog => catalog.catalog_type !== 'SYSTEM_CATALOG' && !catalog.browse_only)
-      .map(catalog => folder(catalog.name, catalog.name))
+      .filter(catalog => !SYSTEM_CATALOG_TYPES.has(catalog.catalog_type ?? '') && !catalog.browse_only)
+      .map(catalog => folder(buildId(catalog.name), catalog.name))
   } else {
     const catalog = segments[0] ?? catalogConfig.catalog
     if (!catalog) throw new Error('No catalog selected')
 
     if (segments.length <= 1) {
-      const schemas = await listAll<SchemaInfo>(catalogConfig, secrets, '/api/2.1/unity-catalog/schemas', 'schemas', { catalog_name: catalog })
+      const schemas = await listAll<SchemaInfo>(client, '/api/2.1/unity-catalog/schemas', 'schemas', { catalog_name: catalog })
       folders = schemas
         .filter(schema => !SYSTEM_SCHEMAS.has(schema.name.toUpperCase()) && !schema.browse_only)
-        .map(schema => folder(`${catalog}/${schema.name}`, schema.name))
+        .map(schema => folder(buildId(catalog, schema.name), schema.name))
     } else {
       const schema = segments[1]
-      const tables = await listAll<TableInfo>(catalogConfig, secrets, '/api/2.1/unity-catalog/tables', 'tables', {
+      const tables = await listAll<TableInfo>(client, '/api/2.1/unity-catalog/tables', 'tables', {
         catalog_name: catalog,
         schema_name: schema,
-        omit_columns: 'true'
+        omit_columns: 'true',
+        omit_properties: 'true'
       })
       resources = tables
-        .filter(table => !table.browse_only)
+        .filter(table => !table.browse_only && !NOT_EXPORTABLE_TABLE_TYPES.has(table.table_type ?? ''))
         .map(table => resource(catalog, schema, table))
     }
   }
@@ -115,7 +125,7 @@ export const list = async ({ catalogConfig, secrets, params }: ListContext<Datab
     results = results.filter(item => item.title.toLowerCase().includes(q))
   }
 
-  const path = segments.map((segment, i) => folder(segments.slice(0, i + 1).join('/'), segment))
+  const path = segments.map((segment, i) => folder(buildId(...segments.slice(0, i + 1)), segment))
 
   return {
     count: results.length,
