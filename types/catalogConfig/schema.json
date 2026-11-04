@@ -1,0 +1,63 @@
+{
+  "$id": "https://github.com/data-fair/catalog-databricks/catalog-config",
+  "x-exports": ["types", "validate", "schema"],
+  "title": "DatabricksConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["host", "token", "warehouseId"],
+  "properties": {
+    "host": {
+      "type": "string",
+      "title": "Workspace URL",
+      "x-i18n-title": {
+        "fr": "URL du workspace"
+      },
+      "description": "The URL of the Databricks workspace (e.g. https://dbc-a1b2345c-d6e7.cloud.databricks.com)",
+      "x-i18n-description": {
+        "fr": "L'URL du workspace Databricks (par exemple https://dbc-a1b2345c-d6e7.cloud.databricks.com)"
+      },
+      "pattern": "^https?://",
+      "examples": ["https://dbc-a1b2345c-d6e7.cloud.databricks.com"]
+    },
+    "token": {
+      "type": "string",
+      "title": "Access token",
+      "x-i18n-title": {
+        "fr": "Jeton d'accès"
+      },
+      "description": "A personal access token for the workspace. A token belonging to a service principal is recommended",
+      "x-i18n-description": {
+        "fr": "Un jeton d'accès personnel au workspace. Un jeton appartenant à un service principal est recommandé"
+      },
+      "layout": {
+        "props": {
+          "type": "password",
+          "autocomplete": "suppress"
+        }
+      }
+    },
+    "warehouseId": {
+      "type": "string",
+      "title": "SQL warehouse ID",
+      "x-i18n-title": {
+        "fr": "Identifiant du SQL warehouse"
+      },
+      "description": "The ID of the SQL warehouse used to export tables. It is the string following /sql/1.0/warehouses/ in the warehouse HTTP path",
+      "x-i18n-description": {
+        "fr": "L'identifiant du SQL warehouse utilisé pour exporter les tables. C'est la chaîne qui suit /sql/1.0/warehouses/ dans le chemin HTTP du warehouse"
+      },
+      "examples": ["abcdef0123456789"]
+    },
+    "catalog": {
+      "type": "string",
+      "title": "Catalog",
+      "x-i18n-title": {
+        "fr": "Catalogue"
+      },
+      "description": "Optional. When set, the catalog browses the schemas of this catalog directly instead of listing all accessible catalogs",
+      "x-i18n-description": {
+        "fr": "Optionnel. Si renseigné, le catalogue parcourt directement les schémas de ce catalogue au lieu de lister tous les catalogues accessibles"
+      }
+    }
+  }
+}
